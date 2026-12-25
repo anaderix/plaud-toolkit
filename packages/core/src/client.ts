@@ -78,6 +78,10 @@ export class PlaudClient {
 
   async listRecordings(): Promise<PlaudRecording[]> {
     const data = await this.request('/file/simple/web');
+    // An API-level error (e.g. -1800907 "Account migrated to 4.0") used to look like an empty account.
+    if (!Array.isArray(data.data_file_list) && !Array.isArray(data.data) && data.msg) {
+      throw new Error(`Plaud API status ${data.status}: ${data.msg}`);
+    }
     const list: PlaudRecording[] = data.data_file_list ?? data.data ?? [];
     return list.filter(r => !r.is_trash);
   }

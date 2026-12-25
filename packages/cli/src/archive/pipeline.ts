@@ -437,8 +437,8 @@ export async function runArchive(
   }
 
   // Real run always needs OpenAI (classify + summarize), plus the transcriber's key.
-  if (!injectedEngine && !config.openaiApiKey) {
-    throw new Error('OPENAI_API_KEY is not set. Export it before running `plaud archive` (or use --dry-run).');
+  if (!injectedEngine && !config.chatApiKey && !config.openaiApiKey) {
+    throw new Error('No chat API key: set CHAT_API_KEY / CHAT_API_KEY_FILE (+ CHAT_BASE_URL) or OPENAI_API_KEY (or use --dry-run).');
   }
   if (!injectedTranscriber && config.transcriber === 'elevenlabs' && !config.elevenLabsApiKey) {
     throw new Error('ELEVENLABS_API_KEY is not set (needed for speaker diarization). Set it, use --transcriber whisper, or --dry-run.');
@@ -453,7 +453,9 @@ export async function runArchive(
     client,
     config,
     state,
-    engine: injectedEngine ?? new OpenAIEngine(config.openaiApiKey, config.openaiBaseUrl),
+    engine: injectedEngine ?? (config.chatApiKey
+      ? new OpenAIEngine(config.chatApiKey, config.chatBaseUrl)
+      : new OpenAIEngine(config.openaiApiKey, config.openaiBaseUrl)),
     transcriber,
     templates: loadTemplates(config.templatesDir),
   };

@@ -70,6 +70,9 @@ export interface ResolvedConfig {
   minDurationSec: number;
   openaiApiKey: string;
   openaiBaseUrl?: string;
+  /** Separate OpenAI-compatible provider for classify+summarize (e.g. Gemini). Falls back to the OpenAI settings. */
+  chatApiKey?: string;
+  chatBaseUrl?: string;
   elevenLabsApiKey: string;
 }
 
@@ -135,6 +138,14 @@ export function loadArchiveConfig(flags: ArchiveFlags = {}): ResolvedConfig {
   // enforces the ones it needs before any real API call.
   const openaiApiKey = process.env.OPENAI_API_KEY ?? '';
   const elevenLabsApiKey = process.env.ELEVENLABS_API_KEY ?? '';
+  // Chat provider for classify + summarize. CHAT_API_KEY_FILE keeps the secret in one place
+  // (e.g. ~/.config/gemini/api_key) instead of copying it into .env.
+  let chatApiKey = process.env.CHAT_API_KEY ?? '';
+  if (!chatApiKey && process.env.CHAT_API_KEY_FILE) {
+    try {
+      chatApiKey = fs.readFileSync(expandPath(process.env.CHAT_API_KEY_FILE), 'utf-8').trim();
+    } catch { /* reported by the pipeline as a missing key */ }
+  }
 
   const templatesRaw = flags.templates ?? parsed.templatesDir;
   const archiveDirRaw = flags.audioArchiveDir ?? parsed.audioArchiveDir;
@@ -153,6 +164,8 @@ export function loadArchiveConfig(flags: ArchiveFlags = {}): ResolvedConfig {
     minDurationSec: flags.minDurationSec ?? parsed.minDurationSec,
     openaiApiKey,
     openaiBaseUrl: process.env.OPENAI_BASE_URL || undefined,
+    chatApiKey: chatApiKey || undefined,
+    chatBaseUrl: process.env.CHAT_BASE_URL || undefined,
     elevenLabsApiKey,
   };
 }
