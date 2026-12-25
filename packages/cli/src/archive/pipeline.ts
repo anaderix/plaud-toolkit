@@ -63,7 +63,7 @@ function audioBaseName(rec: PlaudRecording): string {
 function existingAudio(dirs: (string | null)[], base: string): string | null {
   for (const dir of dirs) {
     if (!dir) continue;
-    for (const ext of ['mp3', 'opus']) {
+    for (const ext of ['mp3', 'opus', 'ogg', 'm4a', 'wav']) {
       const p = path.join(dir, `${base}.${ext}`);
       if (fs.existsSync(p) && fs.statSync(p).size > 0) return p;
     }
@@ -91,13 +91,14 @@ async function ensureAudio(rec: PlaudRecording, deps: Deps): Promise<string> {
   if (existing) return existing;
 
   fs.mkdirSync(deps.config.audioDir, { recursive: true });
-  const mp3Url = await deps.client.getMp3Url(rec.id);
+  const link = await deps.client.getAudioLink(rec.id);
   let buf: Buffer;
   let ext: string;
-  if (mp3Url) {
-    const r = await fetch(mp3Url);
+  if (link) {
+    const r = await fetch(link.url);
+    if (!r.ok) throw new Error(`audio download failed: ${r.status}`);
     buf = Buffer.from(await r.arrayBuffer());
-    ext = 'mp3';
+    ext = link.ext;
   } else {
     buf = Buffer.from(await deps.client.downloadAudio(rec.id));
     ext = 'opus';

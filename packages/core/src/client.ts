@@ -25,9 +25,31 @@ function defaultWebHeaders(): Record<string, string> {
   };
 }
 
+const V4 = '/file-app/v4';
+const MIGRATED_STATUS = -1800907; // legacy /file/* routes answer this for accounts moved to Plaud 4.0
+
+/** Pre-4.0 recordings are `of_<hex>` in 4.0; we keep the bare hex as our id so existing archive state stays valid. */
+function fromV4Id(fileId: string): string {
+  return fileId.startsWith('of_') ? fileId.slice(3) : fileId;
+}
+export function toV4Id(id: string): string {
+  const rid = id.trim();
+  return /^[0-9a-f]{32}$/i.test(rid) ? `of_${rid}` : rid;
+}
+function audioExt(mime: string): string {
+  const m = mime.toLowerCase();
+  if (m.includes('ogg') || m.includes('opus')) return 'ogg';
+  if (m.includes('mpeg') || m.includes('mp3')) return 'mp3';
+  if (m.includes('mp4') || m.includes('m4a') || m.includes('aac')) return 'm4a';
+  if (m.includes('wav')) return 'wav';
+  return 'ogg';
+}
+
 export class PlaudClient {
   private auth: PlaudAuth;
   private apiBase: string;
+  /** Set once a legacy route answered "Account migrated to 4.0": from then on use /file-app/v4. */
+  private migrated = false;
 
   /**
    * @param regionOrBase Either a region key ('us'/'eu') or a full API base URL
@@ -54,6 +76,7 @@ export class PlaudClient {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
         ...defaultWebHeaders(),
+        ...(path.startsWith(V4) ? { 'edit-from': 'web', 'x-timezone-iana': Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' } : {}),
         ...options?.headers,
       },
     });
@@ -77,13 +100,67 @@ export class PlaudClient {
   }
 
   async listRecordings(): Promise<PlaudRecording[]> {
-    const data = await this.request('/file/simple/web');
-    // An API-level error (e.g. -1800907 "Account migrated to 4.0") used to look like an empty account.
-    if (!Array.isArray(data.data_file_list) && !Array.isArray(data.data) && data.msg) {
-      throw new Error(`Plaud API status ${data.status}: ${data.msg}`);
+    if (!this.migrated) {
+      const data = await this.request('/file/simple/web');
+      if (data?.status === MIGRATED_STATUS) {
+        this.migrated = true;
+      } else {
+        // Any other API-level error used to look like an empty account.
+        if (!Array.isArray(data.data_file_list) && !Array.isArray(data.data) && data.msg) {
+          throw new Error(`Plaud API status ${data.status}: ${data.msg}`);
+        }
+        const list: PlaudRecording[] = data.data_file_list ?? data.data ?? [];
+        return list.filter(r => !r.is_trash);
+      }
     }
-    const list: PlaudRecording[] = data.data_file_list ?? data.data ?? [];
-    return list.filter(r => !r.is_trash);
+    return this.listRecordingsV4();
+  }
+
+  /** Plaud 4.0: cursor-paged `recordings/all`. Ids are normalised (see fromV4Id). */
+  private async listRecordingsV4(): Promise<PlaudRecording[]> {
+    const out: PlaudRecording[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 200; page++) {
+      const q = new URLSearchParams({ sort_by: 'created', sort_order: 'desc', page_size: '1000' });
+      if (cursor) q.set('cursor', cursor);
+      const data = await this.request(`${V4}/recordings/all?${q}`);
+      if (data?.status !== 0 && data?.msg) throw new Error(`Plaud API status ${data.status}: ${data.msg}`);
+      for (const it of data?.data?.items ?? []) {
+        const start = Number(it.created_at_show_ms ?? 0);
+        const dur = Number(it.duration_ms ?? 0);
+        out.push({
+          id: fromV4Id(String(it.file_id)),
+          filename: String(it.name ?? ''),
+          fullname: String(it.name ?? ''),
+          filesize: 0,
+          duration: dur,
+          start_time: start,
+          end_time: start + dur,
+          is_trash: false,
+          is_trans: false,
+          is_summary: false,
+          keywords: [],
+          serial_number: '',
+        });
+      }
+      cursor = data?.data?.next_cursor || undefined;
+      if (!cursor) return out;
+    }
+    throw new Error('Plaud 4.0 recordings/all did not end after 200 pages; refusing a possibly partial list');
+  }
+
+  /**
+   * Presigned audio link + file extension. 4.0 serves device audio as Ogg/Opus; the legacy
+   * API gave MP3. Null when no audio is available (caller falls back to downloadAudio).
+   */
+  async getAudioLink(id: string): Promise<{ url: string; ext: string } | null> {
+    if (this.migrated) {
+      const data = await this.request(`${V4}/files/detail/${toV4Id(id)}`);
+      const audio = (data?.data?.objects ?? []).find((o: any) => o.object_type === 'AUDIO');
+      return audio?.content_url ? { url: audio.content_url, ext: audioExt(String(audio.mime_type ?? '')) } : null;
+    }
+    const url = await this.getMp3Url(id);
+    return url ? { url, ext: 'mp3' } : null;
   }
 
   async getRecording(id: string): Promise<PlaudRecordingDetail> {

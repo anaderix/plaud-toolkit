@@ -93,6 +93,7 @@ function makeConfig(vaultRoot: string, audioDir: string): ResolvedConfig {
 const fakeClient = {
   async listRecordings() { return [REC]; },
   async getMp3Url() { return null; },
+  async getAudioLink() { return null; },
   async downloadAudio() { return new ArrayBuffer(0); },
 } as any;
 
